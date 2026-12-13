@@ -162,4 +162,50 @@ describe('Tracker', () => {
     const names = new Set(out.filter((r) => r !== null).map((r) => r!.midi));
     expect(names.size).toBe(1);
   });
+
+  it('关参考音后切换模式也丢弃旧读数和中位数历史', () => {
+    const tracker = new Tracker();
+    feed(tracker, repeat(A2, 8));
+    tracker.setMode(0);
+    const manual = feed(tracker, repeat(E2, 3), 8 * FRAME_MS);
+    expect(manual.slice(0, 2)).toEqual([null, null]);
+    expect(manual[2]).toMatchObject({ stringIndex: 0, inTune: true });
+    tracker.setMode('auto');
+    expect(tracker.update(null, 11 * FRAME_MS)).toBeNull();
+  });
+
+  it('旧读数会调暗，等待换弦时也不会继续亮绿或给方向', () => {
+    const tracker = new Tracker();
+    const out = feed(tracker, [...repeat(E2, 6), null, A2, A2, A2, A2]);
+    for (const reading of out.slice(6, 10)) {
+      expect(reading).toMatchObject({ held: true, guidance: 'held', inTune: false });
+    }
+    expect(out.at(-1)).toMatchObject({ held: false, stringIndex: 1, inTune: true });
+  });
+
+  it('歧义或静音切断旧窗口，零星可信帧不足以重新亮绿', () => {
+    const tracker = new Tracker();
+    const out = feed(tracker, [E2, E2, E2, null, E2, E2, null, E2, E2, E2]);
+    expect(out[2]!.inTune).toBe(true);
+    expect(out.slice(3, 9).every((r) => r?.held && !r.inTune)).toBe(true);
+    expect(out[9]).toMatchObject({ inTune: true, held: false });
+  });
+
+  it('从准音偏到 +12 音分时即刻熄绿，不给反向提示，五帧内跟上', () => {
+    const tracker = new Tracker();
+    const out = feed(tracker, [...repeat(E2, 6), ...repeat(detune(E2, 12), 5)]);
+    expect(out[6]).toMatchObject({ inTune: false, guidance: 'settling' });
+    expect(out.at(-1)!.cents).toBeGreaterThan(10);
+    expect(out.at(-1)!.guidance).toBe('tune');
+    expect(tracker.diagnostics.rawCents).toBeCloseTo(12, 2);
+  });
+
+  it('大偏差只显示读数，手动仍允许降全音调回，自动不会对 E3 给 D3 的拧弦建议', () => {
+    const tracker = new Tracker();
+    expect(feed(tracker, repeat(2 * E2, 4)).at(-1)).toMatchObject({ guidance: 'check-string', inTune: false });
+    tracker.setMode(0);
+    const d2 = feed(tracker, repeat(detune(E2, -200), 4), 200).at(-1)!;
+    expect(d2.guidance).toBe('tune');
+    expect(d2.cents).toBeCloseTo(-200, 2);
+  });
 });

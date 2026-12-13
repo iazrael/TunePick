@@ -9,6 +9,19 @@ import { STRINGS, centsBetween, midiToFrequency, nearestMidi, nearestStringIndex
 /** 'auto' 是自动识别；数字是手动选中的弦在 STRINGS 里的下标。 */
 export type TargetMode = 'auto' | number;
 
+export type Guidance = 'tune' | 'check-string' | 'settling' | 'held';
+
+export interface TrackingTrace {
+  a4: number;
+  mode: TargetMode;
+  stage: 'no-signal' | 'stabilizing' | 'switching' | 'tracking' | 'expired';
+  stableHz?: number;
+  candidate?: number;
+  targetHz?: number;
+  instantCents?: number;
+  rawCents?: number;
+}
+
 export interface Reading {
   /** 当前频率（Hz），已平滑。 */
   frequency: number;
@@ -21,6 +34,8 @@ export interface Reading {
   inTune: boolean;
   /** 信号已消失，这是保留的上一次读数。 */
   held: boolean;
+  /** 只有 tune 允许给方向或提示调准。 */
+  guidance: Guidance;
 }
 
 export interface TrackerOptions {
@@ -29,7 +44,7 @@ export interface TrackerOptions {
 }
 
 /** 取最近几帧的中位数，滤掉单帧误检。 */
-const WINDOW_SIZE = 5;
+const WINDOW_SIZE = 3;
 /** 窗口里至少要有这么多帧和中位数一致，才算稳定。 */
 const AGREE_COUNT = 3;
 const AGREE_CENTS = 60;
@@ -39,18 +54,27 @@ const GAP_RESET_MS = 250;
 const SWITCH_MARGIN_CENTS = 40;
 const SWITCH_FRAMES = 2;
 /** 偏差平滑的时间常数；变化超过 SNAP_CENTS 时直接跳过去，不拖尾。 */
-const SMOOTH_MS = 90;
+const SMOOTH_MS = 65;
 const SNAP_CENTS = 25;
 /** 进入调准状态的门限，和退出的门限。退出放宽一点，避免在边界闪烁。 */
 const IN_TUNE_ENTER_CENTS = 5;
 const IN_TUNE_EXIT_CENTS = 6;
 /** 显示的音名要偏离这么多音分才换，避免在半音边界来回跳。 */
 const NOTE_SWITCH_CENTS = 60;
+// 最靠近的两根弦也相隔 400 音分。自动在分界前停；手选允许降全音等大偏差。
+const AUTO_GUIDANCE_CENTS = 150;
+const MANUAL_GUIDANCE_CENTS = 300;
 
 export class Tracker {
   private readonly holdMs: number;
   private a4 = A4_DEFAULT;
   private mode: TargetMode = 'auto';
+
+  private trace: TrackingTrace = { a4: A4_DEFAULT, mode: 'auto', stage: 'no-signal' };
+
+  get diagnostics(): Readonly<TrackingTrace> {
+    return this.trace;
+  }
 
   private recent: number[] = [];
   private target: number | null = null;
@@ -76,7 +100,7 @@ export class Tracker {
 
   setMode(mode: TargetMode): void {
     this.mode = mode;
-    this.fresh = true;
+    this.reset();
   }
 
   /** 清空全部状态，回到没有读数。 */
@@ -90,6 +114,9 @@ export class Tracker {
     this.inTune = false;
     this.displayMidi = null;
     this.last = null;
+    this.lastSignalMs = -Infinity;
+    this.lastReadingMs = -Infinity;
+    this.trace = { mode: this.mode, a4: this.a4, stage: 'no-signal' };
   }
 
   /**
@@ -98,6 +125,14 @@ export class Tracker {
    * @param timeMs 单调递增的时间戳（毫秒）
    */
   update(frequency: number | null, timeMs: number): Reading | null {
+    this.trace = { mode: this.mode, a4: this.a4, stage: frequency === null ? 'no-signal' : 'stabilizing' };
+    if (frequency === null) {
+      // 不拼接歧义/静音两侧的样本；旧目标仅用于换弦迟滞，不能直接恢复绿灯。
+      this.recent = [];
+      this.pending = null;
+      this.pendingCount = 0;
+      this.inTune = false;
+    }
     const reading = frequency === null ? null : this.measure(frequency, timeMs);
     if (reading) {
       this.last = reading;
@@ -107,9 +142,10 @@ export class Tracker {
     if (!this.last) return null;
     if (timeMs - this.lastReadingMs > this.holdMs) {
       this.reset();
+      this.trace.stage = 'expired';
       return null;
     }
-    return { ...this.last, held: true };
+    return { ...this.last, held: true, inTune: false, guidance: 'held' };
   }
 
   private measure(frequency: number, timeMs: number): Reading | null {
@@ -123,9 +159,15 @@ export class Tracker {
     this.recent.push(frequency);
     if (this.recent.length > WINDOW_SIZE) this.recent.shift();
     const stable = this.stableFrequency();
-    if (stable === null) return null;
+    if (stable === null) {
+      this.pending = null;
+      this.pendingCount = 0;
+      return null;
+    }
+    this.trace.stableHz = stable;
 
     const candidate = this.mode === 'auto' ? nearestStringIndex(stable, this.a4) : this.mode;
+    this.trace.candidate = candidate;
     if (this.fresh || this.target === null) {
       this.setTarget(candidate);
       this.smoothed = null;
@@ -137,8 +179,14 @@ export class Tracker {
         this.pendingCount = candidate === this.pending ? this.pendingCount + 1 : 1;
         this.pending = candidate;
         // 还没确认换弦：维持上一次读数，不让指针朝旧目标弦甩出去
-        if (this.pendingCount < SWITCH_FRAMES) return this.last;
+        if (this.pendingCount < SWITCH_FRAMES) {
+          this.trace.stage = 'switching';
+          return null;
+        }
         this.setTarget(candidate);
+      } else {
+        this.pending = null;
+        this.pendingCount = 0;
       }
     } else {
       this.pending = null;
@@ -148,6 +196,11 @@ export class Tracker {
     const target = this.target!;
     const targetFrequency = this.stringFrequency(target);
     const raw = centsBetween(stable, targetFrequency);
+    const instant = centsBetween(frequency, targetFrequency);
+    this.trace.stage = 'tracking';
+    this.trace.targetHz = targetFrequency;
+    this.trace.rawCents = raw;
+    this.trace.instantCents = instant;
     if (this.smoothed === null || Math.abs(raw - this.smoothed) > SNAP_CENTS) {
       this.smoothed = raw;
     } else {
@@ -155,7 +208,13 @@ export class Tracker {
     }
 
     const limit = this.inTune ? IN_TUNE_EXIT_CENTS : IN_TUNE_ENTER_CENTS;
-    this.inTune = Math.abs(this.smoothed) <= limit;
+    // 不能只看平滑值：跨过零点时可能正好落入绿区，实际琴声却还差一截。
+    const offsets = [instant, raw, this.smoothed];
+    const range = this.mode === 'auto' ? AUTO_GUIDANCE_CENTS : MANUAL_GUIDANCE_CENTS;
+    const far = offsets.some((c) => Math.abs(c) > range);
+    this.inTune = offsets.every((c) => Math.abs(c) <= limit);
+    const aligned = offsets.every((c) => c > limit) || offsets.every((c) => c < -limit);
+    const guidance = far ? 'check-string' : this.inTune || aligned ? 'tune' : 'settling';
 
     if (
       this.displayMidi === null ||
@@ -171,6 +230,7 @@ export class Tracker {
       cents: this.smoothed,
       inTune: this.inTune,
       held: false,
+      guidance,
     };
   }
 

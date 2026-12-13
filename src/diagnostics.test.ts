@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createAnalyzer, type FrameAnalysis } from './audio/analyze';
 import {
   Diagnostics,
+  EVENT_CAPACITY,
   FRAME_COLUMNS,
   FRAME_LOG_CAPACITY,
   SESSION_CAPACITY,
@@ -9,7 +10,7 @@ import {
   SNAPSHOT_INTERVAL_MS,
   type Snapshot,
 } from './diagnostics';
-import type { Reading } from './tuner/tracker';
+import { Tracker, type Reading } from './tuner/tracker';
 
 const SAMPLE_RATE = 48000;
 
@@ -30,7 +31,7 @@ function decode(snapshot: Snapshot): Float32Array {
 const SOUND: FrameAnalysis = { rms: 0.0412345, raw: { frequency: 82.4149, clarity: 0.98765 }, frequency: 82.4149 };
 const UNCLEAR: FrameAnalysis = { rms: 0.02, raw: { frequency: 431.239, clarity: 0.5 }, frequency: null };
 const SILENCE: FrameAnalysis = { rms: 0.0001234, raw: null, frequency: null };
-const READING: Reading = { frequency: 82.2, midi: 40, stringIndex: 0, cents: -4.26, inTune: true, held: false };
+const READING: Reading = { frequency: 82.2, midi: 40, stringIndex: 0, cents: -4.26, inTune: true, held: false, guidance: 'tune' };
 const FRAME = sine(82.41, 4096, 0.05);
 
 describe('Diagnostics', () => {
@@ -126,5 +127,37 @@ describe('Diagnostics', () => {
     const { sessions } = diagnostics.report();
     expect(sessions).toHaveLength(SESSION_CAPACITY);
     expect(sessions[0]).toEqual({ t: 1000, sampleRate: SAMPLE_RATE, index: 1 });
+  });
+
+  it('决策链与旧八列对齐，记录拒绝、候选、A4、目标、平滑前后和保留状态', () => {
+    const diagnostics = new Diagnostics();
+    const analyzer = createAnalyzer(SAMPLE_RATE);
+    const tracker = new Tracker();
+    tracker.setMode(0);
+    tracker.setA4(442);
+    for (const [i, frame] of [FRAME, FRAME, FRAME, new Float32Array(4096)].entries()) {
+      const analysis = analyzer.analyze(frame);
+      const reading = tracker.update(analysis.frequency, i * 33);
+      diagnostics.record(i * 33, frame, analysis, reading, tracker.diagnostics);
+    }
+    const { trace, frames } = diagnostics.report();
+    expect(trace.rows.map((r) => r.t)).toEqual(frames.rows.map((r) => r[0]));
+    expect(trace.rows[2]).toMatchObject({
+      a4: 442, mode: 'E2', candidate: 'E2', path: 'direct', gate: 'accepted', stage: 'tracking',
+    });
+    expect(trace.rows[2].candidates![0].hz).toBeCloseTo(82.41, 1);
+    expect(trace.rows[2].rawCents).toBeCloseTo(trace.rows[2].displayCents!, 2);
+    expect(trace.rows[3]).toMatchObject({ gate: 'quiet', stage: 'no-signal', guidance: 'held', inTune: false });
+  });
+
+  it('事件和决策链均只保留上限内的记录', () => {
+    const diagnostics = new Diagnostics();
+    for (let i = 0; i <= EVENT_CAPACITY; i++) diagnostics.event(i, 'mode', 'auto');
+    for (let i = 0; i <= FRAME_LOG_CAPACITY; i++) diagnostics.record(i, FRAME, SILENCE, null);
+    const { trace } = diagnostics.report();
+    expect(trace.events).toHaveLength(EVENT_CAPACITY);
+    expect(trace.events[0].t).toBe(1);
+    expect(trace.rows).toHaveLength(FRAME_LOG_CAPACITY);
+    expect(trace.rows[0].t).toBe(1);
   });
 });

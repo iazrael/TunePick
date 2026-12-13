@@ -10,6 +10,8 @@ export class MicError extends Error {
   }
 }
 
+export const MIC_FILTERS = { highpassHz: 50, lowpassHz: 1500 } as const;
+
 export interface Mic {
   analyser: AnalyserNode;
   /** 麦克风的名称。 */
@@ -60,8 +62,8 @@ export async function openMic(
 
   // 只留吉他基频和低次泛音所在的频段：滤掉低频轰鸣和高频嘶声
   const source = context.createMediaStreamSource(stream);
-  const highpass = new BiquadFilterNode(context, { type: 'highpass', frequency: 50 });
-  const lowpass = new BiquadFilterNode(context, { type: 'lowpass', frequency: 1500 });
+  const highpass = new BiquadFilterNode(context, { type: 'highpass', frequency: MIC_FILTERS.highpassHz });
+  const lowpass = new BiquadFilterNode(context, { type: 'lowpass', frequency: MIC_FILTERS.lowpassHz });
   const analyser = new AnalyserNode(context, { fftSize: frameSize, smoothingTimeConstant: 0 });
   source.connect(highpass).connect(lowpass).connect(analyser);
 

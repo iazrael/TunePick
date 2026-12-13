@@ -10,14 +10,14 @@ importers:
     dependencies:
       '@nexus-kit/pwa':
         specifier: git+ssh://git@github.com/iazrael/nexus-kit.git#v0.13.0&path:/packages/pwa
-        version: git+https://git@github.com:iazrael/nexus-kit.git#6ae30ae06ce211f935a642aa4a2f512f10a6b4ca&path:/packages/pwa
+        version: git+https://git@github.com:iazrael/nexus-kit.git#f31e3e83067214b2b207bf10c31c787d68972ee1&path:/packages/pwa
     devDependencies:
       '@fontsource/barlow-condensed':
         specifier: ^5.3.0
         version: 5.3.0
       '@nexus-kit/vite':
         specifier: git+ssh://git@github.com/iazrael/nexus-kit.git#v0.13.0&path:/packages/vite
-        version: git+https://git@github.com:iazrael/nexus-kit.git#6ae30ae06ce211f935a642aa4a2f512f10a6b4ca&path:/packages/vite(@nexus-kit/pwa@git+https://git@github.com:iazrael/nexus-kit.git#6ae30ae06ce211f935a642aa4a2f512f10a6b4ca&path:/packages/pwa)(vite-plugin-pwa@1.3.0(vite@7.3.8(@types/node@24.19.2)(lightningcss@1.33.0)(terser@5.51.2))(workbox-build@7.4.1)(workbox-window@7.4.1))(vite@7.3.8(@types/node@24.19.2)(lightningcss@1.33.0)(terser@5.51.2))
+        version: git+https://git@github.com:iazrael/nexus-kit.git#f31e3e83067214b2b207bf10c31c787d68972ee1&path:/packages/vite(@nexus-kit/pwa@git+https://git@github.com:iazrael/nexus-kit.git#f31e3e83067214b2b207bf10c31c787d68972ee1&path:/packages/pwa)(vite-plugin-pwa@1.3.0(vite@7.3.8(@types/node@24.19.2)(lightningcss@1.33.0)(terser@5.51.2))(workbox-build@7.4.1)(workbox-window@7.4.1))(vite@7.3.8(@types/node@24.19.2)(lightningcss@1.33.0)(terser@5.51.2))
       '@types/node':
         specifier: ^24.19.2
         version: 24.19.2
@@ -896,12 +896,12 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@nexus-kit/pwa@git+https://git@github.com:iazrael/nexus-kit.git#6ae30ae06ce211f935a642aa4a2f512f10a6b4ca&path:/packages/pwa':
-    resolution: {commit: 6ae30ae06ce211f935a642aa4a2f512f10a6b4ca, path: /packages/pwa, repo: git@github.com:iazrael/nexus-kit.git, type: git}
+  '@nexus-kit/pwa@git+https://git@github.com:iazrael/nexus-kit.git#f31e3e83067214b2b207bf10c31c787d68972ee1&path:/packages/pwa':
+    resolution: {commit: f31e3e83067214b2b207bf10c31c787d68972ee1, path: /packages/pwa, repo: git@github.com:iazrael/nexus-kit.git, type: git}
     version: 0.13.0
 
-  '@nexus-kit/vite@git+https://git@github.com:iazrael/nexus-kit.git#6ae30ae06ce211f935a642aa4a2f512f10a6b4ca&path:/packages/vite':
-    resolution: {commit: 6ae30ae06ce211f935a642aa4a2f512f10a6b4ca, path: /packages/vite, repo: git@github.com:iazrael/nexus-kit.git, type: git}
+  '@nexus-kit/vite@git+https://git@github.com:iazrael/nexus-kit.git#f31e3e83067214b2b207bf10c31c787d68972ee1&path:/packages/vite':
+    resolution: {commit: f31e3e83067214b2b207bf10c31c787d68972ee1, path: /packages/vite, repo: git@github.com:iazrael/nexus-kit.git, type: git}
     version: 0.13.0
     peerDependencies:
       '@nexus-kit/pwa': '>=0.1.0'
@@ -3244,11 +3244,11 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@nexus-kit/pwa@git+https://git@github.com:iazrael/nexus-kit.git#6ae30ae06ce211f935a642aa4a2f512f10a6b4ca&path:/packages/pwa': {}
+  '@nexus-kit/pwa@git+https://git@github.com:iazrael/nexus-kit.git#f31e3e83067214b2b207bf10c31c787d68972ee1&path:/packages/pwa': {}
 
-  '@nexus-kit/vite@git+https://git@github.com:iazrael/nexus-kit.git#6ae30ae06ce211f935a642aa4a2f512f10a6b4ca&path:/packages/vite(@nexus-kit/pwa@git+https://git@github.com:iazrael/nexus-kit.git#6ae30ae06ce211f935a642aa4a2f512f10a6b4ca&path:/packages/pwa)(vite-plugin-pwa@1.3.0(vite@7.3.8(@types/node@24.19.2)(lightningcss@1.33.0)(terser@5.51.2))(workbox-build@7.4.1)(workbox-window@7.4.1))(vite@7.3.8(@types/node@24.19.2)(lightningcss@1.33.0)(terser@5.51.2))':
+  '@nexus-kit/vite@git+https://git@github.com:iazrael/nexus-kit.git#f31e3e83067214b2b207bf10c31c787d68972ee1&path:/packages/vite(@nexus-kit/pwa@git+https://git@github.com:iazrael/nexus-kit.git#f31e3e83067214b2b207bf10c31c787d68972ee1&path:/packages/pwa)(vite-plugin-pwa@1.3.0(vite@7.3.8(@types/node@24.19.2)(lightningcss@1.33.0)(terser@5.51.2))(workbox-build@7.4.1)(workbox-window@7.4.1))(vite@7.3.8(@types/node@24.19.2)(lightningcss@1.33.0)(terser@5.51.2))':
     dependencies:
-      '@nexus-kit/pwa': git+https://git@github.com:iazrael/nexus-kit.git#6ae30ae06ce211f935a642aa4a2f512f10a6b4ca&path:/packages/pwa
+      '@nexus-kit/pwa': git+https://git@github.com:iazrael/nexus-kit.git#f31e3e83067214b2b207bf10c31c787d68972ee1&path:/packages/pwa
       vite: 7.3.8(@types/node@24.19.2)(lightningcss@1.33.0)(terser@5.51.2)
       vite-plugin-pwa: 1.3.0(vite@7.3.8(@types/node@24.19.2)(lightningcss@1.33.0)(terser@5.51.2))(workbox-build@7.4.1)(workbox-window@7.4.1)
 

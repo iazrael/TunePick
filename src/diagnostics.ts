@@ -4,7 +4,7 @@
  */
 import type { FrameAnalysis } from './audio/analyze';
 import { STRINGS } from './tuner/notes';
-import type { Reading } from './tuner/tracker';
+import type { Reading, TrackingTrace } from './tuner/tracker';
 
 /** 每帧记录保留多少行；按分析间隔算大约一分钟。 */
 export const FRAME_LOG_CAPACITY = 2000;
@@ -14,6 +14,48 @@ export const SNAPSHOT_CAPACITY = 160;
 export const SNAPSHOT_INTERVAL_MS = 150;
 /** 拾音会话保留最近几次。 */
 export const SESSION_CAPACITY = 5;
+export const EVENT_CAPACITY = 256;
+type EventKind = 'start' | 'stop' | 'disconnected' | 'mode' | 'a4' | 'reference';
+interface DiagnosticEvent {
+  t: number;
+  event: EventKind;
+  value?: string | number;
+}
+
+function label(mode: number | 'auto'): string {
+  return mode === 'auto' ? mode : STRINGS[mode].label;
+}
+
+function optional(value?: number): number | undefined {
+  return value === undefined ? undefined : round(value, 3);
+}
+
+/** 与 frames.rows 严格按下标对齐，保持 v1 的八列和快照格式不变。 */
+function describeFrame(t: number, frame: FrameAnalysis, reading: Reading | null, trace?: Readonly<TrackingTrace>) {
+  return {
+    t,
+    gate: frame.reason,
+    path: frame.raw?.decision,
+    candidates: frame.raw?.candidates?.map((candidate) => ({
+      multiple: candidate.multiple,
+      hz: round(candidate.frequency, 3),
+      clarity: round(candidate.clarity, 5),
+      partials: candidate.partials?.map((v) => round(v, 4)),
+    })),
+    a4: trace?.a4,
+    mode: trace && label(trace.mode),
+    stage: trace?.stage,
+    stableHz: optional(trace?.stableHz),
+    candidate: trace?.candidate === undefined ? undefined : label(trace.candidate),
+    targetHz: optional(trace?.targetHz),
+    instantCents: optional(trace?.instantCents),
+    rawCents: optional(trace?.rawCents),
+    displayHz: optional(reading?.frequency),
+    displayCents: optional(reading?.cents),
+    guidance: reading?.guidance ?? 'none',
+    inTune: reading?.inTune ?? false,
+  };
+}
 
 /**
  * 每帧记录的列：
@@ -44,6 +86,7 @@ export interface Snapshot {
 
 export interface DiagnosticsReport {
   sessions: Record<string, unknown>[];
+  trace: { version: 1; rows: ReturnType<typeof describeFrame>[]; events: DiagnosticEvent[] };
   frames: { columns: readonly string[]; rows: FrameRow[] };
   snapshots: { encoding: 's16le-base64'; items: Snapshot[] };
 }
@@ -63,6 +106,13 @@ function toBase64(pcm: Int16Array): string {
 export class Diagnostics {
   private sessions: Record<string, unknown>[] = [];
   private rows: FrameRow[] = [];
+  private details: ReturnType<typeof describeFrame>[] = [];
+  private events: DiagnosticEvent[] = [];
+
+  event(timeMs: number, event: EventKind, value?: string | number): void {
+    this.events.push({ t: Math.round(timeMs), event, value });
+    if (this.events.length > EVENT_CAPACITY) this.events.shift();
+  }
   private snapshots: { t: number; peak: number; pcm: Int16Array }[] = [];
   private lastSnapshotMs = -Infinity;
 
@@ -72,6 +122,7 @@ export class Diagnostics {
 
   /** 每次打开麦克风调用一次，记下这次拾音的采集参数。 */
   beginSession(timeMs: number, info: Record<string, unknown>): void {
+    this.event(timeMs, 'start');
     this.sessions.push({ t: Math.round(timeMs), ...info });
     if (this.sessions.length > SESSION_CAPACITY) this.sessions.shift();
   }
@@ -81,7 +132,13 @@ export class Diagnostics {
    * @param frame 这一帧送去分析的波形；这里会复制，调用方可以继续复用缓冲区
    * @param reading 这一帧之后界面上显示的读数
    */
-  record(timeMs: number, frame: Float32Array, analysis: FrameAnalysis, reading: Reading | null): void {
+  record(
+    timeMs: number,
+    frame: Float32Array,
+    analysis: FrameAnalysis,
+    reading: Reading | null,
+    trace?: Readonly<TrackingTrace>,
+  ): void {
     const t = Math.round(timeMs);
     const { raw } = analysis;
     this.rows.push([
@@ -94,7 +151,11 @@ export class Diagnostics {
       reading && round(reading.cents, 1),
       reading && (reading.held ? 1 : 0),
     ]);
-    if (this.rows.length > FRAME_LOG_CAPACITY) this.rows.shift();
+    this.details.push(describeFrame(t, analysis, reading, trace));
+    if (this.rows.length > FRAME_LOG_CAPACITY) {
+      this.rows.shift();
+      this.details.shift();
+    }
 
     if (raw !== null && timeMs - this.lastSnapshotMs >= SNAPSHOT_INTERVAL_MS) {
       this.lastSnapshotMs = timeMs;
@@ -110,6 +171,7 @@ export class Diagnostics {
   report(): DiagnosticsReport {
     return {
       sessions: [...this.sessions],
+      trace: { version: 1, rows: [...this.details], events: [...this.events] },
       frames: { columns: FRAME_COLUMNS, rows: [...this.rows] },
       snapshots: {
         encoding: 's16le-base64',
