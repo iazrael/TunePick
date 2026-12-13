@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { Tracker } from '../tuner/tracker';
+import { centsBetween, midiToFrequency, STRINGS } from '../tuner/notes';
 import { createAnalyzer } from './analyze';
 
 function sine(frequency: number, sampleRate: number, length: number, amplitude: number): Float32Array {
@@ -58,4 +60,68 @@ describe('createAnalyzer', () => {
     expect(result.raw).not.toBeNull();
     expect(result.raw!.clarity).toBeLessThan(0.9);
   });
+});
+
+/** 单次拨弦的连续快照。帧间真实重叠，保留起音、衰减和分音相位。 */
+function plucked(sampleRate: number, frequency: number, levels: number[], mode: 'auto' | number) {
+  const analyzer = createAnalyzer(sampleRate);
+  const tracker = new Tracker();
+  tracker.setMode(mode);
+  return Array.from({ length: 12 }, (_, i) => {
+    const time = (i + 3) / 30;
+    const frame = Float32Array.from({ length: analyzer.frameSize }, (_, k) => {
+      const t = time + (k - analyzer.frameSize) / sampleRate;
+      const phase = 2 * Math.PI * frequency * t;
+      const sum = levels.reduce((v, level, j) => v + level * Math.sin(phase * (j + 1) + j), 0);
+      return sum * 0.15 * Math.min(t / 0.006, 1) * Math.exp(-1.3 * t);
+    });
+    const analysis = analyzer.analyze(frame);
+    return { analysis, reading: tracker.update(analysis.frequency, time * 1000) };
+  });
+}
+
+describe('实际分析链：谐波证据、选弦和亮绿', () => {
+  const e2 = midiToFrequency(40, 440);
+  for (const rate of [44100, 48000]) {
+    it(`${rate} Hz：弱基频下的二、三倍频不再误判为 D3 / B3`, () => {
+      for (const levels of [[0.15, 1, 0.1, 0.5, 0.05], [0.15, 0.1, 1, 0.05, 0.02, 0.2]]) {
+        for (const mode of ['auto', 0] as const) {
+          const frames = plucked(rate, e2, levels, mode);
+          for (const { analysis, reading } of frames.slice(2)) {
+            expect(analysis.raw?.decision).toBe('harmonic');
+            expect(Math.abs(centsBetween(analysis.frequency!, e2))).toBeLessThan(1);
+            expect(reading).toMatchObject({ stringIndex: 0, held: false, inTune: true });
+          }
+        }
+      }
+    });
+
+    it(`${rate} Hz：纯音六弦按原频率归弦，真 B3 不能除以三`, () => {
+      STRINGS.forEach((string, index) => {
+        const frames = plucked(rate, midiToFrequency(string.midi, 440), [1], 'auto');
+        expect(frames.at(-1)!.reading).toMatchObject({ stringIndex: index, inTune: true });
+      });
+    });
+
+    it(`${rate} Hz：锁 6 弦却拨 B3 / E3，或只有整数倍频，不猜低音也不给方向`, () => {
+      for (const [frequency, levels] of [
+        [midiToFrequency(59, 440), [1]], [2 * e2, [1]], [e2, [0, 1, 0, 0.5]], [e2, [0, 0, 1]],
+      ] as const) {
+        const frames = plucked(rate, frequency, [...levels], 0);
+        for (const { analysis, reading } of frames.slice(2)) {
+          expect(analysis.frequency).toBeGreaterThan(160);
+          expect(reading).toMatchObject({ stringIndex: 0, guidance: 'check-string', inTune: false });
+        }
+      }
+    });
+
+    it(`${rate} Hz：有长周期竞争但只有一条额外谱线时不猜`, () => {
+      for (const { analysis, reading } of plucked(rate, e2, [0.12, 0, 1], 'auto')) {
+        expect(analysis.reason).toBe('ambiguous');
+        expect(analysis.raw!.candidates!.length).toBeGreaterThan(1);
+        expect(analysis.frequency).toBeNull();
+        expect(reading).toBeNull();
+      }
+    });
+  }
 });

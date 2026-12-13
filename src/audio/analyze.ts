@@ -16,6 +16,7 @@ export interface FrameAnalysis {
   raw: PitchResult | null;
   /** 通过全部门限的可信基频（Hz）；没有可信音高时是 null。 */
   frequency: number | null;
+  reason?: 'quiet' | 'no-period' | 'unclear' | 'ambiguous' | 'accepted';
 }
 
 export interface Analyzer {
@@ -34,10 +35,12 @@ export function createAnalyzer(sampleRate: number): Analyzer {
     frameSize,
     analyze(frame) {
       const level = rms(frame);
-      if (level < RMS_GATE) return { rms: level, raw: null, frequency: null };
+      if (level < RMS_GATE) return { rms: level, raw: null, frequency: null, reason: 'quiet' };
       const raw = detector.detect(decimate(frame, factor, reduced));
-      const clear = raw !== null && raw.clarity >= CLARITY_GATE;
-      return { rms: level, raw, frequency: clear ? raw.frequency : null };
+      if (!raw) return { rms: level, raw, frequency: null, reason: 'no-period' };
+      if (raw.clarity < CLARITY_GATE) return { rms: level, raw, frequency: null, reason: 'unclear' };
+      if (raw.decision === 'ambiguous') return { rms: level, raw, frequency: null, reason: 'ambiguous' };
+      return { rms: level, raw, frequency: raw.frequency, reason: 'accepted' };
     },
   };
 }

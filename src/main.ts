@@ -3,7 +3,7 @@ import '@fontsource/barlow-condensed/latin-600.css';
 import './style.css';
 
 import { createAnalyzer, type Analyzer } from './audio/analyze';
-import { MicError, openMic, type Mic, type MicErrorKind } from './audio/mic';
+import { MIC_FILTERS, MicError, openMic, type Mic, type MicErrorKind } from './audio/mic';
 import { APP_BUILD, APP_VERSION } from './build-info';
 import { Diagnostics } from './diagnostics';
 import { pwa } from './pwa';
@@ -20,7 +20,7 @@ type Phase = 'idle' | 'starting' | 'listening';
 /** 两次音高分析的最小间隔（毫秒）。 */
 const ANALYSIS_INTERVAL_MS = 30;
 /** 指针追上读数的时间常数（毫秒）。 */
-const NEEDLE_EASE_MS = 70;
+const NEEDLE_EASE_MS = 45;
 /** 没有读数时指针停靠的位置（音分）：最左端，和老式指针表一样。 */
 const NEEDLE_REST_CENTS = -GAUGE_MAX_CENTS;
 /** 参考音结束后再等这么久才恢复拾音，避开余音。 */
@@ -69,6 +69,7 @@ const diagnostics = new Diagnostics();
 let phase: Phase = 'idle';
 let mode: TargetMode = 'auto';
 let reading: Reading | null = null;
+let ambiguous = false;
 let audioContext: AudioContext | null = null;
 let analyzer: Analyzer | null = null;
 let frame = new Float32Array(0);
@@ -130,12 +131,20 @@ function render(): void {
     status = '点「开始调音」，然后拨一根弦';
   } else if (phase === 'starting') {
     status = '正在打开麦克风…';
+  } else if (reading?.held) {
+    status = ambiguous ? '音高不确定，请单独再拨' : '上次读数，请再拨一次';
+  } else if (ambiguous) {
+    status = '音高不确定，请单独再拨';
   } else if (!reading) {
     status = typeof mode === 'number' ? `拨 ${STRINGS[mode].number} 弦` : '拨一根弦';
   } else {
     const string = `${STRINGS[reading.stringIndex].number} 弦`;
     const far = Math.abs(reading.cents) > GAUGE_MAX_CENTS;
-    if (reading.inTune) {
+    if (reading.guidance === 'check-string') {
+      status = mode === 'auto' ? '偏差较大，请手动选弦' : '请确认弦号，单独再拨';
+    } else if (reading.guidance === 'settling') {
+      status = '正在确认音高…';
+    } else if (reading.inTune) {
       state = 'intune';
       status = `${string}调准了`;
     } else if (reading.cents < 0) {
@@ -169,7 +178,7 @@ function render(): void {
   stringButtons.forEach((button, index) => {
     button.setAttribute('aria-pressed', String(mode === index));
     button.dataset.target = String(target === index);
-    button.dataset.ringing = String(live && !reading!.held && target === index);
+    button.dataset.ringing = String(live && reading!.guidance === 'tune' && target === index);
   });
   autoButton.setAttribute('aria-pressed', String(mode === 'auto'));
   setText(
@@ -202,11 +211,13 @@ function loop(nowMs: number): void {
     if (tonePlaying()) {
       tracker.reset();
       reading = null;
+      ambiguous = false;
     } else {
       mic.analyser.getFloatTimeDomainData(frame);
       const analysis = analyzer.analyze(frame);
+      ambiguous = analysis.reason === 'ambiguous';
       reading = tracker.update(analysis.frequency, nowMs);
-      diagnostics.record(nowMs, frame, analysis, reading);
+      diagnostics.record(nowMs, frame, analysis, reading, tracker.diagnostics);
     }
     render();
   }
@@ -281,6 +292,12 @@ async function start(): Promise<void> {
   diagnostics.beginSession(performance.now(), {
     sampleRate: context.sampleRate,
     frameSize: analyzer.frameSize,
+    contextState: context.state,
+    baseLatency: context.baseLatency,
+    filters: MIC_FILTERS,
+    intervalMs: ANALYSIS_INTERVAL_MS,
+    a4: settings.a4,
+    mode: mode === 'auto' ? mode : STRINGS[mode].label,
     micLabel: mic.label,
     micSettings: mic.settings,
   });
@@ -288,6 +305,7 @@ async function start(): Promise<void> {
   pwa.setPromptBlocked(true);
   tracker.reset();
   reading = null;
+  ambiguous = false;
   lastFrameMs = performance.now();
   void keepScreenOn();
   render();
@@ -295,12 +313,14 @@ async function start(): Promise<void> {
 }
 
 function stop(): void {
+  diagnostics.event(performance.now(), 'stop');
   mic?.stop();
   mic = null;
   void wakeLock?.release();
   wakeLock = null;
   tracker.reset();
   reading = null;
+  ambiguous = false;
   phase = 'idle';
   pwa.setPromptBlocked(false);
   render();
@@ -308,6 +328,7 @@ function stop(): void {
 }
 
 function onMicEnded(): void {
+  diagnostics.event(performance.now(), 'disconnected');
   stop();
   showNotice('麦克风断开了。点「开始调音」重新连接。');
 }
@@ -315,10 +336,14 @@ function onMicEnded(): void {
 function selectString(index: number): void {
   mode = index;
   tracker.setMode(index);
+  diagnostics.event(performance.now(), 'mode', STRINGS[index].label);
+  reading = null;
+  ambiguous = false;
   if (settings.toneOnTap) {
     const context = getAudioContext();
     playTone(context, midiToFrequency(STRINGS[index].midi, settings.a4));
     tonedString = index;
+    diagnostics.event(performance.now(), 'reference', STRINGS[index].label);
     toneUntilMs = performance.now() + TONE_SECONDS * 1000 + TONE_TAIL_MS;
   }
   // 重新触发拨弦动画
@@ -335,7 +360,9 @@ function changeA4(value: number): void {
   settings.a4 = clampA4(value);
   saveSettings(settings);
   tracker.setA4(settings.a4);
+  diagnostics.event(performance.now(), 'a4', settings.a4);
   reading = null;
+  ambiguous = false;
   render();
 }
 
@@ -347,6 +374,9 @@ toggleButton.addEventListener('click', () => {
 autoButton.addEventListener('click', () => {
   mode = 'auto';
   tracker.setMode('auto');
+  diagnostics.event(performance.now(), 'mode', 'auto');
+  reading = null;
+  ambiguous = false;
   render();
 });
 
